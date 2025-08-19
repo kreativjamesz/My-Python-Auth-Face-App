@@ -1,11 +1,13 @@
 """
 AttendanceService - Specific operations for attendance data
 Built on top of DataService for reusable database operations
+Now with pagination support!
 """
 
 from typing import List, Dict, Optional
 from datetime import datetime, date
 from app.services.data_service import DataService
+from app.services.pagination import PaginationParams, PaginationResult, PaginationService, get_pagination_defaults
 
 class AttendanceService:
     """Service class for attendance-related database operations"""
@@ -200,6 +202,197 @@ class AttendanceService:
             ORDER BY a.timestamp DESC
         """
         return DataService.execute_query(query, (start_date, end_date)) or []
+    
+    # ========== PAGINATION METHODS ==========
+    
+    @staticmethod
+    def get_attendance_paginated(pagination_params: PaginationParams = None) -> PaginationResult:
+        """
+        Get attendance with pagination - like axios.get('/attendance', { params: { page, limit, search } })
+        Returns latest attendance first (descending order)
+        
+        Args:
+            pagination_params: Pagination parameters (optional, uses defaults if None)
+        
+        Returns:
+            PaginationResult with attendance data and pagination metadata
+        """
+        if pagination_params is None:
+            defaults = get_pagination_defaults("attendance")
+            pagination_params = PaginationService.create_params(
+                sort_by="timestamp",
+                sort_order="DESC",  # Latest first
+                **defaults
+            )
+        
+        # Base query with JOIN to get student information
+        base_query = """
+            SELECT 
+                a.id,
+                s.student_number,
+                CONCAT(s.first_name, ' ', s.last_name) as full_name,
+                s.section,
+                DATE(a.timestamp) as attendance_date,
+                TIME(a.timestamp) as check_in_time,
+                a.status,
+                a.timestamp as timestamp
+            FROM attendance a
+            JOIN students s ON a.student_id = s.id
+        """
+        
+        # Add search conditions if search term exists
+        where_conditions = []
+        query_params = []
+        
+        if pagination_params.search_term:
+            search_conditions = [
+                "s.student_number LIKE %s",
+                "s.first_name LIKE %s", 
+                "s.last_name LIKE %s",
+                "s.section LIKE %s",
+                "a.status LIKE %s"
+            ]
+            where_conditions.append(f"({' OR '.join(search_conditions)})")
+            search_param = f"%{pagination_params.search_term}%"
+            query_params.extend([search_param] * 5)
+        
+        # Add filter conditions
+        for field, value in pagination_params.filters.items():
+            if value is not None and value != "":
+                if field == "status":
+                    where_conditions.append("a.status = %s")
+                    query_params.append(value)
+                elif field == "section":
+                    where_conditions.append("s.section = %s")
+                    query_params.append(value)
+                elif field == "date":
+                    where_conditions.append("DATE(a.timestamp) = %s")
+                    query_params.append(value)
+        
+        # Build final query
+        if where_conditions:
+            base_query += " WHERE " + " AND ".join(where_conditions)
+        
+        # Define allowed sort columns
+        allowed_sort_columns = ["id", "student_number", "full_name", "section", "attendance_date", "check_in_time", "status", "timestamp"]
+        
+        # Use DataService pagination with custom query
+        return DataService.get_paginated_with_query(
+            base_query=base_query,
+            pagination_params=pagination_params,
+            query_params=tuple(query_params),
+            allowed_sort_columns=allowed_sort_columns
+        )
+    
+    @staticmethod
+    def get_attendance_for_table_paginated(pagination_params: PaginationParams = None) -> tuple:
+        """
+        Get paginated attendance data formatted for table display
+        
+        Returns:
+            Tuple of (table_data, pagination_result)
+        """
+        result = AttendanceService.get_attendance_paginated(pagination_params)
+        
+        # Convert to table format
+        table_data = []
+        for record in result.data:
+            row = [
+                record.get("id", ""),
+                record.get("student_number", ""),
+                record.get("full_name", ""),
+                record.get("section", ""),
+                record.get("attendance_date", "").strftime("%Y-%m-%d") if record.get("attendance_date") else "",
+                record.get("check_in_time", "").strftime("%H:%M:%S") if record.get("check_in_time") else "",
+                record.get("status", "")
+            ]
+            table_data.append(row)
+        
+        return table_data, result
+    
+    @staticmethod
+    def search_attendance_paginated(
+        search_term: str, 
+        pagination_params: PaginationParams = None
+    ) -> PaginationResult:
+        """
+        Search attendance with pagination
+        
+        Args:
+            search_term: Search term
+            pagination_params: Pagination parameters (optional)
+        
+        Returns:
+            PaginationResult with matching attendance records
+        """
+        if pagination_params is None:
+            defaults = get_pagination_defaults("attendance")
+            pagination_params = PaginationService.create_params(
+                sort_by="timestamp",
+                sort_order="DESC",  # Latest first
+                **defaults
+            )
+        
+        # Set search term in pagination params
+        pagination_params.search_term = search_term
+        
+        return AttendanceService.get_attendance_paginated(pagination_params)
+    
+    @staticmethod
+    def get_attendance_by_status_paginated(
+        status: str,
+        pagination_params: PaginationParams = None
+    ) -> PaginationResult:
+        """
+        Get attendance by status with pagination
+        
+        Args:
+            status: Attendance status (present, late, absent)
+            pagination_params: Pagination parameters (optional)
+        
+        Returns:
+            PaginationResult with attendance records of the specified status
+        """
+        if pagination_params is None:
+            defaults = get_pagination_defaults("attendance")
+            pagination_params = PaginationService.create_params(
+                sort_by="timestamp",
+                sort_order="DESC",  # Latest first
+                **defaults
+            )
+        
+        # Add status filter
+        pagination_params.filters = {"status": status}
+        
+        return AttendanceService.get_attendance_paginated(pagination_params)
+    
+    @staticmethod
+    def get_attendance_by_date_paginated(
+        attendance_date: date,
+        pagination_params: PaginationParams = None
+    ) -> PaginationResult:
+        """
+        Get attendance by date with pagination
+        
+        Args:
+            attendance_date: Date to filter by
+            pagination_params: Pagination parameters (optional)
+        
+        Returns:
+            PaginationResult with attendance records for the specified date
+        """
+        if pagination_params is None:
+            defaults = get_pagination_defaults("attendance")
+            pagination_params = PaginationService.create_params(
+                sort_by="timestamp",
+                sort_order="DESC",  # Latest first
+                **defaults
+            )
+        
+        # Add date filter
+        pagination_params.filters = {"date": attendance_date}
+        
+        return AttendanceService.get_attendance_paginated(pagination_params)
 
 # Convenience functions for easy access
 def get_today_attendance():

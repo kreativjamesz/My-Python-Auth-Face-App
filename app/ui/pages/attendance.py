@@ -3,11 +3,22 @@ from datetime import datetime
 from app.ui.widget.gradient_button import GradientButton
 from app.ui.widget.data_table import DataTable, AsyncDataTable
 from app.services.attendance_service import AttendanceService
+from app.services.pagination import PaginationParams, PaginationService
 import threading
 
 class AttendancePage(ctk.CTkFrame):
     def __init__(self, master):
         super().__init__(master, fg_color="transparent")
+        
+        # Pagination state - Latest first (DESC order)
+        self.current_pagination_params = PaginationService.create_params(
+            page=1,
+            limit=50,  # More records for attendance
+            sort_by="timestamp",
+            sort_order="DESC"  # Latest attendance first
+        )
+        self.current_pagination_result = None
+        
         try:
             self._build()
         except Exception as e:
@@ -115,28 +126,74 @@ class AttendancePage(ctk.CTkFrame):
         )
         camera_label.pack(expand=True, fill="both", padx=20, pady=20)
         
-        # Attendance log section
+        # Attendance log section with search and pagination
         log_frame = ctk.CTkFrame(content_frame, corner_radius=10)
         log_frame.grid(row=0, column=1, sticky="nsew", padx=(10, 20), pady=20)
         log_frame.grid_columnconfigure(0, weight=1)
-        log_frame.grid_rowconfigure(1, weight=1)
+        log_frame.grid_rowconfigure(2, weight=1)  # Table row expands
+        
+        # Header with search
+        header_frame = ctk.CTkFrame(log_frame, fg_color="transparent")
+        header_frame.grid(row=0, column=0, sticky="ew", padx=20, pady=(20, 10))
+        header_frame.grid_columnconfigure(1, weight=1)
         
         log_title = ctk.CTkLabel(
-            log_frame,
-            text="📋 Today's Attendance Log",
+            header_frame,
+            text="📋 Attendance Records",
             font=ctk.CTkFont(size=18, weight="bold")
         )
-        log_title.grid(row=0, column=0, pady=(20, 10))
+        log_title.grid(row=0, column=0, sticky="w")
         
-        # Attendance log with real data
-        self.attendance_table = AsyncDataTable(
+        # Search section
+        search_frame = ctk.CTkFrame(log_frame, fg_color="transparent")
+        search_frame.grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 10))
+        search_frame.grid_columnconfigure(1, weight=1)
+        
+        search_label = ctk.CTkLabel(
+            search_frame,
+            text="🔍",
+            font=ctk.CTkFont(size=14)
+        )
+        search_label.grid(row=0, column=0, sticky="w")
+        
+        self.attendance_search_entry = ctk.CTkEntry(
+            search_frame,
+            placeholder_text="Search attendance...",
+            height=32,
+            font=ctk.CTkFont(size=12)
+        )
+        self.attendance_search_entry.grid(row=0, column=1, sticky="ew", padx=(5, 5))
+        self.attendance_search_entry.bind('<KeyRelease>', self._on_attendance_search_change)
+        
+        # Refresh button
+        refresh_btn = ctk.CTkButton(
+            search_frame,
+            text="🔄",
+            command=self._refresh_attendance_data,
+            width=40,
+            height=32,
+            font=ctk.CTkFont(size=12)
+        )
+        refresh_btn.grid(row=0, column=2, sticky="e")
+        
+        # Attendance table with pagination
+        self.attendance_table = DataTable(
             log_frame,
-            data_loader=self._load_attendance_data,
+            headers=["ID", "Student Number", "Full Name", "Section", "Date", "Time", "Status", "Actions"],
+            data=[],  # Will be loaded asynchronously
             height=300,
             on_select=self._on_attendance_select,
-            on_double_click=self._on_attendance_double_click
+            on_double_click=self._on_attendance_double_click,
+            on_edit=self._edit_attendance_dialog,
+            on_delete=self._delete_attendance_dialog,
+            searchable=False,  # Using external search
+            show_toolbar=False,  # Using external controls
+            show_pagination=True,  # Enable pagination
+            on_page_change=self._on_attendance_page_change,
+            font_size=11,
+            header_font_size=12
         )
-        self.attendance_table.grid(row=1, column=0, sticky="nsew", padx=20, pady=(0, 20))
+        self.attendance_table.grid(row=2, column=0, sticky="nsew", padx=20, pady=(0, 20))
         
         # Statistics at bottom
         stats_frame = ctk.CTkFrame(content_frame, fg_color="transparent")
@@ -153,6 +210,9 @@ class AttendancePage(ctk.CTkFrame):
         
         # Load real attendance stats
         self._load_and_display_attendance_stats(stats_frame)
+        
+        # Load initial attendance data
+        self._load_attendance_async()
     
     def _create_attendance_entry(self, parent, name, student_no, time, status, row):
         """Create an attendance log entry"""
@@ -221,15 +281,124 @@ class AttendancePage(ctk.CTkFrame):
         )
         value_label.pack(pady=(0, 10))
     
-    def _load_attendance_data(self):
-        """Load attendance data from database"""
-        try:
-            headers = AttendanceService.get_table_headers()
-            data = AttendanceService.get_attendance_for_table(50)  # Last 50 records
-            return headers, data
-        except Exception as e:
-            print(f"❌ Error loading attendance: {e}")
-            return ["Error"], [["Failed to load attendance data"]]
+    def _load_attendance_async(self):
+        """Load attendance data asynchronously with pagination (latest first)"""
+        def load_data():
+            try:
+                # Use paginated service with descending order
+                table_data, pagination_result = AttendanceService.get_attendance_for_table_paginated(
+                    self.current_pagination_params
+                )
+                
+                # Add Actions column to each row
+                enhanced_data = []
+                for row in table_data:
+                    # Add action buttons as the last column
+                    enhanced_row = list(row) + ["✏️ 🗑️"]  # Edit and Delete icons
+                    enhanced_data.append(enhanced_row)
+                
+                # Store pagination result
+                self.current_pagination_result = pagination_result
+                
+                # Update table in main thread
+                self.after(0, lambda: self._update_attendance_table_with_pagination(enhanced_data, pagination_result))
+                print(f"✅ Loaded page {pagination_result.page} with {len(enhanced_data)} attendance records (latest first)")
+                
+            except Exception as e:
+                print(f"❌ Error loading attendance: {e}")
+                self.after(0, lambda: self.attendance_table.update_data(data=[["Error loading data", "", "", "", "", "", "", ""]]))
+        
+        thread = threading.Thread(target=load_data, daemon=True)
+        thread.start()
+    
+    def _update_attendance_table_with_pagination(self, data, pagination_result):
+        """Update table with data and pagination info"""
+        # Update table data
+        self.attendance_table.update_data(data=data)
+        
+        # Update pagination
+        self.attendance_table.update_pagination(pagination_result)
+    
+    def _on_attendance_page_change(self, page: int, limit: int = None):
+        """Handle page change from pagination controls"""
+        # Update pagination parameters
+        self.current_pagination_params.page = page
+        if limit:
+            self.current_pagination_params.limit = limit
+        
+        print(f"📄 Changing to attendance page {page} (limit: {self.current_pagination_params.limit})")
+        
+        # Reload data with new parameters
+        self._load_attendance_async()
+    
+    def _on_attendance_search_change(self, event):
+        """Handle search entry changes with pagination"""
+        search_term = self.attendance_search_entry.get().strip()
+        
+        # Update search term in pagination params
+        self.current_pagination_params.search_term = search_term
+        self.current_pagination_params.page = 1  # Reset to first page when searching
+        
+        if len(search_term) >= 2:  # Start searching after 2 characters
+            print(f"🔍 Searching attendance for: {search_term}")
+            self._load_attendance_async()  # Use the same async loading with search term
+        elif len(search_term) == 0:
+            # Clear search and refresh
+            print("🔍 Clearing attendance search")
+            self._load_attendance_async()
+    
+    def _refresh_attendance_data(self):
+        """Refresh attendance data"""
+        print("🔄 Refreshing attendance data...")
+        self._load_attendance_async()
+    
+    def _edit_attendance_dialog(self, row_data):
+        """Edit attendance record dialog"""
+        if not row_data:
+            return
+        
+        attendance_id = row_data[0]
+        student_name = row_data[2]
+        current_status = row_data[6]
+        
+        # Simple status edit dialog
+        from tkinter import messagebox
+        
+        # Create options dialog
+        dialog = ctk.CTkInputDialog(
+            text=f"Edit status for {student_name}\nCurrent: {current_status}\nEnter new status (present/late/absent):",
+            title="Edit Attendance"
+        )
+        new_status = dialog.get_input()
+        
+        if new_status and new_status.lower() in ['present', 'late', 'absent']:
+            # TODO: Implement actual edit in database
+            print(f"✏️ Would update attendance {attendance_id}: {current_status} → {new_status}")
+            messagebox.showinfo("Info", f"Edit functionality would update status to: {new_status}")
+        elif new_status:
+            messagebox.showerror("Error", "Status must be: present, late, or absent")
+    
+    def _delete_attendance_dialog(self, row_data):
+        """Delete attendance record confirmation"""
+        if not row_data:
+            return
+        
+        attendance_id = row_data[0]
+        student_name = row_data[2]
+        attendance_date = row_data[4]
+        
+        from tkinter import messagebox
+        
+        # Confirm deletion
+        result = messagebox.askyesno(
+            "Confirm Delete",
+            f"Are you sure you want to delete attendance record?\n\nStudent: {student_name}\nDate: {attendance_date}\n\nThis action cannot be undone."
+        )
+        
+        if result:
+            # TODO: Implement actual delete in database
+            print(f"🗑️ Would delete attendance {attendance_id}: {student_name} on {attendance_date}")
+            messagebox.showinfo("Info", f"Delete functionality would remove attendance record for {student_name}")
     
     def _load_and_display_attendance_stats(self, parent):
         """Load and display real attendance statistics"""
@@ -289,8 +458,8 @@ class AttendancePage(ctk.CTkFrame):
         """Handle start camera button click"""
         print("🔄 Starting camera for face recognition...")
         # TODO: Implement camera functionality
-        # For now, just refresh attendance table
-        self.attendance_table.refresh_data()
+        # For now, just refresh attendance table to show latest data
+        self._refresh_attendance_data()
         
     def _stop_camera(self):
         """Handle stop camera button click"""

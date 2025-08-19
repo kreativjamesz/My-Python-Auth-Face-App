@@ -210,7 +210,7 @@ PAGINATION_DEFAULTS = {
     },
     "attendance": {
         "limit": 50,
-        "sort_by": "check_in_time",
+        "sort_by": "timestamp",
         "sort_order": "DESC",
         "search_columns": ["student_number", "first_name", "last_name"]
     },

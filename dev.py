@@ -41,7 +41,7 @@ class AppReloader(FileSystemEventHandler):
             env = os.environ.copy()
             env['DEV_MODE'] = 'true'
             self.process = subprocess.Popen([sys.executable, "main.py"], env=env)
-            print("✅ App started successfully in dev mode!")
+            print("✅ App started successfully in dev mode (fullscreen)!")
         except Exception as e:
             print(f"❌ Failed to start app: {e}")
     
@@ -55,6 +55,7 @@ def main():
     print("🔥 Starting development server with hot reload...")
     print("📁 Watching for file changes in: app/")
     print("💾 State caching enabled - your current page will be preserved on reload!")
+    print("🖥️ Fullscreen mode enabled - Use ESC or F11 to toggle windowed mode")
     print("🛑 Press Ctrl+C to stop")
     
     # Clean up old dev state file

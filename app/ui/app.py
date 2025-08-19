@@ -20,12 +20,21 @@ class Root(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("School Attendance — Step 1")
-        self.geometry("980x640")
+        
+        # Start in fullscreen mode
+        self.state('zoomed')  # Windows fullscreen
+        # Alternative for cross-platform fullscreen: 
+        # self.attributes('-fullscreen', True)
+        
         self.resizable(True, True)
         
         # Development mode features
         self.bind('<F5>', lambda e: self._reload_app())
         self.bind('<Control-r>', lambda e: self._reload_app())
+        
+        # Fullscreen controls
+        self.bind('<Escape>', lambda e: self._toggle_fullscreen())
+        self.bind('<F11>', lambda e: self._toggle_fullscreen())
 
         self.container = ctk.CTkFrame(self); self.container.pack(fill="both", expand=True, padx=10, pady=10)
         self.shell = None
@@ -142,6 +151,32 @@ class Root(ctk.CTk):
         label = ctk.CTkLabel(default, text=f"📋 {route.title()} Page\nComing Soon!")
         label.pack(expand=True)
         return default
+    
+    def _toggle_fullscreen(self):
+        """Toggle between fullscreen and windowed mode"""
+        try:
+            # Check current state
+            current_state = self.state()
+            if current_state == 'zoomed':
+                # Exit fullscreen
+                self.state('normal')
+                self.geometry("1200x800")  # Default window size
+                print("🪟 Switched to windowed mode")
+            else:
+                # Enter fullscreen
+                self.state('zoomed')
+                print("🖥️ Switched to fullscreen mode")
+        except Exception as e:
+            print(f"⚠️ Fullscreen toggle error: {e}")
+            # Fallback for other platforms
+            try:
+                if self.attributes('-fullscreen'):
+                    self.attributes('-fullscreen', False)
+                    self.geometry("1200x800")
+                else:
+                    self.attributes('-fullscreen', True)
+            except:
+                print("⚠️ Fullscreen not supported on this platform")
 
 def run_app():
     Root().run()
